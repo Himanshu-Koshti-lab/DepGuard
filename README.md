@@ -3,6 +3,10 @@
 DepGuard is short for Dependency Guard. Search for a Java library by name, or paste a project file, and see every jar it brings in on a map,
 with the known vulnerabilities of each jar.
 
+**Watch the video** (68 seconds, with sound):
+
+https://github.com/user-attachments/assets/59ece86e-7853-476b-975b-aa883433b101
+
 The start page:
 
 ![The DepGuard start page, with a search box, tabs for Maven and Gradle, and common libraries to start with](docs/start.png)
