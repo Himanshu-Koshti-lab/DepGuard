@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { around, graphOf, layout, versionsOf, waysTo } from './jarMap.js';
 import { familiesOf, familyOf } from './families.js';
 import { count, inWords, Levels } from './Vulnerabilities.jsx';
+import { diameterOf, neededBy, SUN, surfaceOf } from './planets.js';
+import { Nebula, Stars } from './Sky.jsx';
 
 const MARGIN = 28;
 const FOOT = 60; // Below the map there has to be room for the buttons.
@@ -36,18 +38,25 @@ function versionLines(versions) {
 const scopeOf = (jar) => (['test', 'provided', 'system'].includes(jar.scope) ? jar.scope : '');
 const PROBLEMS = { missing: 'not found', unreadable: 'its pom has errors' };
 
-/** The room a jar needs: its name, version and scope, and a line for each thing there is to say about it. */
-function sizeOf(jar, report, lines) {
+const RING = 1.6; // A jar with a replaced version has a ring, which is this much wider than its planet.
+
+/**
+ * The room a jar needs: its planet, and next to it its name, version and scope, with a line for each thing
+ * there is to say about it. From top to bottom, the planet is above the text.
+ */
+function sizeOf(jar, report, lines, diameter, down) {
   const family = "'Instrument Sans Variable', system-ui, sans-serif";
   const name = widthOf(jar.artifactId, `650 15px ${family}`) + (jar.version ? 8 + widthOf(jar.version, `500 14px ${family}`) : 0) +
     (scopeOf(jar) ? 8 + widthOf(scopeOf(jar), `500 13px ${family}`) : 0);
   const levels = report ? 110 : 0;
   const problem = jar.problem ? widthOf(PROBLEMS[jar.problem], `650 13px ${family}`) : 0;
   const versions = lines.map((line) => widthOf(`${line.version}  ${line.from}`, `500 13px ${family}`) + 4);
-  return {
-    width: Math.ceil(Math.max(name, levels, problem, ...versions) + 26),
-    height: 32 + (report ? 18 : 0) + (jar.problem ? 18 : 0) + (lines.length > 0 ? 17 * lines.length + 5 : 0),
-  };
+  const planet = diameter * (lines.length > 0 ? RING : 1);
+  const width = Math.max(name, levels, problem, ...versions) + 14;
+  const height = 26 + (report ? 18 : 0) + (jar.problem ? 18 : 0) + (lines.length > 0 ? 17 * lines.length + 5 : 0);
+  return down
+    ? { width: Math.ceil(Math.max(planet, width)), height: diameter + 4 + height }
+    : { width: Math.ceil(planet + 2 + width), height: Math.max(diameter, height) };
 }
 
 const roomIn = (frame) => ({ x: frame.width - 2 * MARGIN, y: frame.height - MARGIN - FOOT });
@@ -96,6 +105,8 @@ function saveFlow(flow) {
  * scrolling move the map, pinching and Ctrl with the wheel zoom it. Once a jar is picked, only the ways it
  * comes in and what it brings in are there, until onClear is called. Colours tell the families of jars
  * apart. title names the project, or is null for a library.
+ * The project, or the library the map is about, is a sun. The other jars are planets, see planets.js. Lights
+ * run along the lines to the jar that is picked or pointed at.
  * onClear is called for a click next to the jars.
  */
 export default function MapView({ tree, title, gradle, filter, check, selected, onPick, onClear }) {
@@ -123,8 +134,15 @@ export default function MapView({ tree, title, gradle, filter, check, selected, 
   const down = flow === 'down';
   const limit = down && stage ? Math.max(stage.width - 2 * MARGIN, 240) : Infinity;
   const picked = graph.jars.some((jar) => jar.key === selected) ? selected : null;
+  const needs = useMemo(() => neededBy(graph.links), [graph]);
+  const sun = title ? '' : tree.length === 1 ? graph.jars[0].key : null;
+  const diameter = (jar) => (jar.key === sun ? SUN : diameterOf(needs.get(jar.key)));
   const place = (part, within) =>
-    layout(part, (jar) => sizeOf(jar, check.byJar.get(jar.key), versions.get(jar.key)), { down, limit: within });
+    layout(part, (jar) => sizeOf(jar, check.byJar.get(jar.key), versions.get(jar.key), diameter(jar), down), {
+      down,
+      limit: within,
+      between: down ? 48 : 28,
+    });
   const whole = useMemo(() => place(graph, limit), [graph, check.byJar, versions, down, limit]);
   // The panel is open now, so there is less room than for the whole map.
   const narrow = down && size ? Math.max(size.width - 2 * MARGIN, 240) : Infinity;
@@ -146,6 +164,11 @@ export default function MapView({ tree, title, gradle, filter, check, selected, 
   const clear = useMemo(() => (lit ? clearFor(lit) : null), [lit, graph, replaced, missing]);
   const wanted = useMemo(() => new Set(graph.links.filter((link) => link.wanted).map((link) => link.id)), [graph]);
   const near = useMemo(() => (hovered && hovered !== picked ? waysTo(graph.links, hovered).lines : null), [graph, hovered, picked]);
+  // While some jars are lit, only these have clouds around them.
+  const cloudOf = useCallback(
+    (jar) => (jar.project || (clear && !clear.jars.has(jar.key)) ? null : colours.get(familyOf(jar.groupId))),
+    [clear, colours],
+  );
   const needle = filter.trim().toLowerCase();
   const matches = (jar) => !jar.project && `${jar.groupId}:${jar.artifactId}:${jar.version}`.toLowerCase().includes(needle);
 
@@ -326,6 +349,7 @@ export default function MapView({ tree, title, gradle, filter, check, selected, 
   // Lines that matter are drawn last, on top of the others.
   const lines = map.lines.map((line) => ({ ...line, className: lineClass(line) }));
   lines.sort((a, b) => /way|near/.test(a.className) - /way|near/.test(b.className));
+  const signals = lines.filter((line) => line.links.some((id) => ways?.lines.has(id) || near?.has(id)));
   const nothing = needle && !map.boxes.some(matches);
 
   // The families of what is on the map now. Those without a colour share one entry at the end.
@@ -368,38 +392,51 @@ export default function MapView({ tree, title, gradle, filter, check, selected, 
         onClickCapture={(event) => dragging && event.stopPropagation()}
         onClick={(event) => !event.target.closest('.spot, .zoom, .legend button') && onClear()}
       >
+        <Stars view={view} gliding={gliding} />
         <div
-          className={gliding ? 'ground gliding' : 'ground'}
+          className={`ground ${flow}${gliding ? ' gliding' : ''}`}
           role="group"
           aria-label="Map of the jars"
           style={{ width: map.width, height: map.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}
         >
+          <Nebula key={`around ${picked}`} map={map} colourOf={cloudOf} />
           <svg key={picked} width={map.width} height={map.height} aria-hidden="true">
             {lines.map((line) => (
               <path key={line.id} d={line.path} className={line.className} />
+            ))}
+            {/* Each piece of a line counts as 1 long, so a light that leaves one piece enters the next. */}
+            {signals.map((line) => (
+              <path key={`${line.id} light`} d={line.path} pathLength="1" className="signal" />
             ))}
           </svg>
           {map.boxes.map((jar) => {
             const report = check.byJar.get(jar.key);
             const style = { left: jar.x, top: jar.y - jar.height / 2, width: jar.width, height: jar.height };
+            const globe = ['globe', jar.key === sun ? 'sun' : surfaceOf(jar.artifactId)];
+            if (report) globe.push(report.vulnerabilities[0].severity);
             const content = (
               <>
-                <span>
-                  <span className="artifact">{jar.artifactId}</span>
-                  {jar.version && <span className="version">{jar.version}</span>}
-                  {scopeOf(jar) && <span className={`scope ${jar.scope}`}>{jar.scope}</span>}
+                <span className={globe.join(' ')} style={{ '--size': `${diameter(jar)}px` }} aria-hidden="true">
+                  <i />
                 </span>
-                {jar.problem && <strong className="trouble">{PROBLEMS[jar.problem]}</strong>}
-                {report && <Levels jar={report} />}
-                {versions.get(jar.key).length > 0 && (
-                  <span className="asked">
-                    {versions.get(jar.key).map((line) => (
-                      <span key={line.version}>
-                        {line.used ? line.version : <s>{line.version}</s>} {line.from}
-                      </span>
-                    ))}
+                <span className="label">
+                  <span>
+                    <span className="artifact">{jar.artifactId}</span>
+                    {jar.version && <span className="version">{jar.version}</span>}
+                    {scopeOf(jar) && <span className={`scope ${jar.scope}`}>{jar.scope}</span>}
                   </span>
-                )}
+                  {jar.problem && <strong className="trouble">{PROBLEMS[jar.problem]}</strong>}
+                  {report && <Levels jar={report} />}
+                  {versions.get(jar.key).length > 0 && (
+                    <span className="asked">
+                      {versions.get(jar.key).map((line) => (
+                        <span key={line.version}>
+                          {line.used ? line.version : <s>{line.version}</s>} {line.from}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </span>
               </>
             );
             // Only jars have details to show. The project itself, a pom and a platform do not.
@@ -455,7 +492,11 @@ export default function MapView({ tree, title, gradle, filter, check, selected, 
               {lit === 'replaced' && <kbd>Esc</kbd>}
             </button>
           )}
-          <p>Drag to move, pinch or Ctrl + scroll to zoom</p>
+          <p>
+            The bigger a planet, the more jars need it
+            <br />
+            Drag to move, pinch or Ctrl + scroll to zoom
+          </p>
         </div>
         <div className="zoom">
           <div role="group" aria-label="Direction of the map">

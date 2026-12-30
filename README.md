@@ -18,7 +18,17 @@ Search by name:
 See every jar of a project once, with lines to the jars it needs. Each family of jars has a colour. Click a family in
 the key to see only its jars lit. Drag to move the map, pinch or hold Ctrl and scroll to zoom:
 
-![A project's map of 25 jars next to its pom.xml, in soft colours for Spring, Jackson, JUnit and others, with the vulnerabilities of each jar](docs/map-project.png)
+![A project's map of 25 jars in space. The project is a sun, its jars are planets in the colours of Spring, Jackson, JUnit and others, with the vulnerabilities of each jar](docs/map-project.png)
+
+| On the map | What it means |
+| --- | --- |
+| Sun | your project, or the library you searched for |
+| Planet | a jar. The bigger it is, the more jars need it |
+| Coloured cloud | jars of the same family |
+| Red or orange glow | the jar has critical or high vulnerabilities |
+| Ring around a planet | the jar was asked for in several versions |
+| Black hole | no repository has the library, or its pom has errors |
+| Lights on the lines | the ways to the jar you picked or point at |
 
 Click a jar to see only its own map: all the ways it comes in, and what it brings in. Esc brings the other jars back:
 
